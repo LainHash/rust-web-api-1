@@ -1,148 +1,211 @@
-use axum::{Extension, Json, Router, extract::Path, http::StatusCode, routing::get};
-use dotenvy::dotenv;
+use std::collections::HashMap;
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query},
+    http::StatusCode,
+    routing::get,
+};
+
 use serde::{Deserialize, Serialize};
-use sqlx::{Pool, Postgres, postgres::PgPoolOptions};
-use tracing::{Level, info};
 
-#[derive(Serialize)]
-struct Message {
-    message: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Post {
-    id: i32,
-    user_id: Option<i32>,
+#[derive(Serialize, Clone)]
+pub struct Book {
+    id: u32,
     title: String,
-    body: String,
+    status: String,
+    description: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct CreatePost {
+#[derive(Deserialize)]
+pub struct CreateBook {
     title: String,
-    body: String,
-    user_id: Option<i32>,
+    status: String,
+    description: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct UpdatePost {
+#[derive(Deserialize)]
+pub struct EditBook {
     title: String,
-    body: String,
-    user_id: Option<i32>,
+    status: String,
+    description: String,
 }
 
-async fn get_posts(
-    Extension(pool): Extension<Pool<Postgres>>,
-) -> Result<Json<Vec<Post>>, StatusCode> {
-    let posts = sqlx::query_as!(Post, "SELECT id, user_id, title, body FROM posts")
-        .fetch_all(&pool)
-        .await
-        .map_err(|e| {
-            tracing::error!("get_posts failed: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-
-    Ok(Json(posts))
-}
-
-async fn get_post(
-    Extension(pool): Extension<Pool<Postgres>>,
-    Path(id): Path<i32>,
-) -> Result<Json<Post>, StatusCode> {
-    let post = sqlx::query_as!(
-        Post,
-        "SELECT id, user_id, title, body FROM posts WHERE id = $1",
-        id
-    )
-    .fetch_one(&pool)
-    .await
-    .map_err(|_| StatusCode::NOT_FOUND)?;
-
-    Ok(Json(post))
-}
-
-async fn create_post(
-    Extension(pool): Extension<Pool<Postgres>>,
-    Json(new_post): Json<CreatePost>,
-) -> Result<Json<Post>, StatusCode> {
-    let post = sqlx::query_as!(
-        Post,
-        "INSERT INTO posts (user_id, title, body) VALUES ($1, $2, $3) RETURNING id, title, body, user_id",
-        new_post.user_id,
-        new_post.title,
-        new_post.body
-    )
-    .fetch_one(&pool)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(Json(post))
-}
-
-async fn update_post(
-    Extension(pool): Extension<Pool<Postgres>>,
-    Path(id): Path<i32>,
-    Json(updated_post): Json<UpdatePost>,
-) -> Result<Json<Post>, StatusCode> {
-    let post = sqlx::query_as!(
-        Post,
-        "UPDATE posts SET title = $1, body = $2, user_id = $3 WHERE id = $4 RETURNING id, user_id, title, body",
-        updated_post.title,
-        updated_post.body,
-        updated_post.user_id,
-        id
-    )
-    .fetch_one(&pool)
-    .await;
-
-    match post {
-        Ok(post) => Ok(Json(post)),
-        Err(_) => Err(StatusCode::NOT_FOUND),
+fn book(id: u32, title: &str, status: &str, description: &str) -> Book {
+    Book {
+        id,
+        title: title.to_string(),
+        status: status.to_string(),
+        description: description.to_string(),
     }
 }
 
-async fn delete_post(
-    Extension(pool): Extension<Pool<Postgres>>,
-    Path(id): Path<i32>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    let result = sqlx::query!("DELETE FROM posts WHERE id = $1", id)
-        .execute(&pool)
-        .await;
-
-    match result {
-        Ok(_) => Ok(Json(serde_json::json! ({
-            "message": "Post deleted successfully"
-        }))),
-        Err(_) => Err(StatusCode::NOT_FOUND),
-    }
+fn seed_books() -> Vec<Book> {
+    vec![
+        book(
+            1,
+            "Clean Code",
+            "available",
+            "Nguyên tắc viết code sạch, dễ đọc và dễ bảo trì.",
+        ),
+        book(
+            2,
+            "The Pragmatic Programmer",
+            "borrowed",
+            "Các thói quen và tư duy thực tế của lập trình viên giỏi.",
+        ),
+        book(
+            3,
+            "Design Patterns",
+            "available",
+            "23 mẫu thiết kế hướng đối tượng kinh điển của Gang of Four.",
+        ),
+        book(
+            4,
+            "Refactoring",
+            "available",
+            "Cách cải thiện cấu trúc code hiện có mà không đổi hành vi.",
+        ),
+        book(
+            5,
+            "Code Complete",
+            "reserved",
+            "Cẩm nang toàn diện về xây dựng phần mềm chất lượng cao.",
+        ),
+        book(
+            6,
+            "The Rust Programming Language",
+            "available",
+            "Sách chính thức hướng dẫn học Rust từ cơ bản đến nâng cao.",
+        ),
+        book(
+            7,
+            "Programming Rust",
+            "borrowed",
+            "Đi sâu vào hệ thống kiểu, ownership và concurrency trong Rust.",
+        ),
+        book(
+            8,
+            "Rust in Action",
+            "available",
+            "Học Rust qua các dự án lập trình hệ thống thực tế.",
+        ),
+        book(
+            9,
+            "Designing Data-Intensive Applications",
+            "available",
+            "Nền tảng thiết kế hệ thống dữ liệu phân tán và có khả năng mở rộng.",
+        ),
+        book(
+            10,
+            "Introduction to Algorithms",
+            "borrowed",
+            "Giáo trình thuật toán và cấu trúc dữ liệu (CLRS).",
+        ),
+        book(
+            11,
+            "Operating System Concepts",
+            "available",
+            "Giáo trình hệ điều hành: tiến trình, bộ nhớ, tập tin, đồng bộ.",
+        ),
+        book(
+            12,
+            "Computer Networking: A Top-Down Approach",
+            "available",
+            "Mạng máy tính tiếp cận từ tầng ứng dụng xuống tầng vật lý.",
+        ),
+        book(
+            13,
+            "Database System Concepts",
+            "reserved",
+            "Kiến thức nền tảng về cơ sở dữ liệu quan hệ và SQL.",
+        ),
+        book(
+            14,
+            "Domain-Driven Design",
+            "available",
+            "Mô hình hóa phần mềm xoay quanh nghiệp vụ cốt lõi.",
+        ),
+        book(
+            15,
+            "Clean Architecture",
+            "borrowed",
+            "Nguyên tắc tổ chức kiến trúc phần mềm tách biệt và linh hoạt.",
+        ),
+        book(
+            16,
+            "You Don't Know JS Yet",
+            "available",
+            "Đào sâu cơ chế hoạt động bên trong của JavaScript.",
+        ),
+        book(
+            17,
+            "Learning React",
+            "available",
+            "Xây dựng giao diện web hiện đại với React và hooks.",
+        ),
+        book(
+            18,
+            "Pro ASP.NET Core",
+            "borrowed",
+            "Phát triển Web API và ứng dụng web với ASP.NET Core.",
+        ),
+        book(
+            19,
+            "The Mythical Man-Month",
+            "available",
+            "Các bài học kinh điển về quản lý dự án phần mềm.",
+        ),
+        book(
+            20,
+            "Cracking the Coding Interview",
+            "reserved",
+            "189 bài phỏng vấn lập trình kèm lời giải và chiến lược.",
+        ),
+    ]
 }
 
 #[tokio::main]
-async fn main() -> Result<(), sqlx::Error> {
-    tracing_subscriber::fmt().with_max_level(Level::INFO).init();
-
-    // nếu dùng .env.local thì thay bằng: dotenvy::from_filename(".env.local").ok();
-    dotenv().ok();
-    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&url)
-        .await?;
-    info!("Connected to the database!");
-
+async fn main() {
     let app = Router::new()
-        .route("/posts", get(get_posts).post(create_post))
+        .route("/", get(root))
+        .route("/health", get(health))
+        .route("/api/books", get(list_books).post(create_book))
         .route(
-            "/posts/{id}",
-            get(get_post).put(update_post).delete(delete_post),
-        )
-        .layer(Extension(pool));
+            "/api/books/{id}",
+            get(get_book).put(edit_book).delete(remove_book),
+        );
 
-    let listener = tokio::net::TcpListener::bind("localhost:8081")
-        .await
-        .unwrap();
-    info!("Server is running on http://localhost:8081");
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
+
+    println!("Server running http://localhost:3000");
     axum::serve(listener, app).await.unwrap();
+}
 
-    Ok(())
+async fn root() -> &'static str {
+    "Server is alive!"
+}
+
+async fn health() -> &'static str {
+    "Server is healthy."
+}
+
+async fn list_books() -> Json<Vec<Book>> {
+    Json(seed_books())
+}
+
+async fn create_book() -> &'static str {
+    "Book created successfully."
+}
+
+async fn get_book(Path(id): Path<u32>) -> String {
+    format!("Book {} retrieved successfully.", id)
+}
+
+async fn edit_book(Path(id): Path<u32>) -> String {
+    format!("Book {} edited successfully.", id)
+}
+
+async fn remove_book(Path(id): Path<u32>) -> String {
+    format!("Book {} removed successfully.", id)
 }
